@@ -1,18 +1,18 @@
 /*
  * MIT License
- * 
+ *
  * Copyright (c) 2017 Insight Data Science Lab
- * 
+ *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
  * of this software and associated documentation files (the "Software"), to deal
  * in the Software without restriction, including without limitation the rights
  * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
  * copies of the Software, and to permit persons to whom the Software is
  * furnished to do so, subject to the following conditions:
- * 
+ *
  * The above copyright notice and this permission notice shall be included in all
  * copies or substantial portions of the Software.
- * 
+ *
  * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
  * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
  * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
@@ -26,12 +26,14 @@ package br.ufc.insightlab.graphast.structure;
 
 import br.ufc.insightlab.graphast.exceptions.DuplicatedEdgeException;
 import br.ufc.insightlab.graphast.exceptions.DuplicatedNodeException;
+import br.ufc.insightlab.graphast.exceptions.EdgeNotFoundException;
 import br.ufc.insightlab.graphast.exceptions.NodeNotFoundException;
 import br.ufc.insightlab.graphast.model.Edge;
 import br.ufc.insightlab.graphast.model.Node;
 import br.ufc.insightlab.graphast.model.components.GraphComponent;
 import com.carrotsearch.hppc.*;
 import com.carrotsearch.hppc.cursors.IntCursor;
+import com.google.common.collect.Iterators;
 
 import javax.annotation.Nonnull;
 import java.util.*;
@@ -44,9 +46,9 @@ public class DefaultGraphStructure implements GraphStructure {
 
 	private static final int OUT_EDGES = 0;
 	private static final int IN_EDGES = 1;
-	
+
 	private Map<Class<? extends GraphComponent>, GraphComponent> graphComponents = null;
-	
+
 	private int nextNodeId = 0;
 	private int nextEdgeId = 0;
 
@@ -55,7 +57,7 @@ public class DefaultGraphStructure implements GraphStructure {
 
 	private IntArrayList aliveNodes = new IntArrayList();
 	private IntArrayList aliveEdges = new IntArrayList();
-	
+
 	private ArrayList<Node> nodes = new ArrayList<>();
 	private ArrayList<Edge> edges = new ArrayList<>();
 
@@ -63,6 +65,10 @@ public class DefaultGraphStructure implements GraphStructure {
 	private int numberOfEdges = 0;
 
 	private ArrayList<IntSet[]> adjacency = new ArrayList<>();
+
+	// Free lists for slot recycling (L4)
+	private final ArrayDeque<Integer> freeNodeSlots = new ArrayDeque<>();
+	private final ArrayDeque<Integer> freeEdgeSlots = new ArrayDeque<>();
 
 	@Override
 	public void updateAdjacency(Edge e) {
@@ -104,26 +110,37 @@ public class DefaultGraphStructure implements GraphStructure {
 	public void addNode(Node node) {
 
 		long nId = node.getId();
-		
+
 		if (this.containsNode(nId))
 			throw new DuplicatedNodeException(nId);
-		int index = nextNodeId++;
+
+		int index;
+		if (!freeNodeSlots.isEmpty()) {
+			// Recycle a previously freed slot (L4)
+			index = freeNodeSlots.poll();
+			nodes.set(index, node);
+			adjacency.get(index)[OUT_EDGES].clear();
+			adjacency.get(index)[IN_EDGES].clear();
+		} else {
+			// Allocate a new slot
+			index = nextNodeId++;
+			nodes.add(node);
+			adjacency.add(new IntHashSet[] {new IntHashSet(), new IntHashSet()});
+
+			int aliveIndex = index >> 5;
+			if (aliveIndex >= aliveNodes.size())
+				aliveNodes.add(0);
+		}
+
 		nodeIdMapping.put(nId, index);
 
 		int aliveIndex = index >> 5;
 		int aliveSubIndex = index & 31;
+		aliveNodes.set(aliveIndex, aliveNodes.get(aliveIndex) | (1 << aliveSubIndex));
 
-		if (aliveIndex >= aliveNodes.size())
-			aliveNodes.add(0);
-
-		aliveNodes.set(aliveIndex, aliveNodes.get(aliveIndex) | (byte)(1 << aliveSubIndex));
-
-		adjacency.add(new IntHashSet[] {new IntHashSet(), new IntHashSet()});
-
-		nodes.add(node);
 		numberOfNodes++;
 	}
-	
+
 	/**
 	 * Add a new edge into the graph.
 	 * @param e the edge that will be added into the graph.
@@ -133,7 +150,7 @@ public class DefaultGraphStructure implements GraphStructure {
 		if (!containsNode(e.getFromNodeId())) {
 			throw new NodeNotFoundException(e.getFromNodeId());
 		}
-		
+
 		if (!containsNode(e.getToNodeId())) {
 			throw new NodeNotFoundException(e.getToNodeId());
 		}
@@ -141,21 +158,29 @@ public class DefaultGraphStructure implements GraphStructure {
 		if (this.containsEdge(e.getId()))
 			throw new DuplicatedEdgeException(e.getId());
 
-		int eIndex = nextEdgeId++;
+		int eIndex;
+		if (!freeEdgeSlots.isEmpty()) {
+			// Recycle a previously freed slot (L4)
+			eIndex = freeEdgeSlots.poll();
+			edges.set(eIndex, e);
+		} else {
+			// Allocate a new slot
+			eIndex = nextEdgeId++;
+			edges.add(e);
+
+			int aliveIndex = eIndex >> 5;
+			if (aliveIndex >= aliveEdges.size())
+				aliveEdges.add(0);
+		}
 
 		edgeIdMapping.put(e.getId(), eIndex);
 
 		int aliveIndex = eIndex >> 5;
 		int aliveSubIndex = eIndex & 31;
-
-		if (aliveIndex >= aliveEdges.size())
-			aliveEdges.add(0);
-
 		aliveEdges.set(aliveIndex, aliveEdges.get(aliveIndex) | (1 << aliveSubIndex));
 
 		updateAdjacency(e, eIndex);
-		
-		edges.add(e);
+
 		numberOfEdges++;
 	}
 
@@ -165,28 +190,28 @@ public class DefaultGraphStructure implements GraphStructure {
 	 */
 	@Override
 	public boolean containsNode(long id) {
-		return nodeIdMapping.containsKey(id) && !isRemoved(nodes.get(nodeIdMapping.get(id)));
+		return nodeIdMapping.containsKey(id);
 	}
 
 	@Override
 	public boolean containsEdge(long id) {
-		return edgeIdMapping.containsKey(id) && !isRemoved(edges.get(edgeIdMapping.get(id)));
+		return edgeIdMapping.containsKey(id);
 	}
-	
+
 	/**
-	 * @return an iterator to graph's nodes.
+	 * @return an iterator to graph's nodes, excluding soft-deleted entries (L3).
 	 */
 	public Iterator<Node> allNodesIterator() {
-		return nodes.iterator();
+		return Iterators.filter(nodes.iterator(), n -> !isRemoved(n));
 	}
-	
+
 	/**
-	 * @return an iterator to graph's edges.
+	 * @return an iterator to graph's edges, excluding soft-deleted entries (L3).
 	 */
 	public Iterator<Edge> allEdgesIterator() {
-		return edges.iterator();
+		return Iterators.filter(edges.iterator(), e -> !isRemoved(e));
 	}
-	
+
 	/**
 	 * @return the number of graph's nodes.
 	 */
@@ -194,7 +219,7 @@ public class DefaultGraphStructure implements GraphStructure {
 	public long getNumberOfNodes() {
 		return numberOfNodes;
 	}
-	
+
 	/**
 	 * @return the number of graph's edges.
 	 */
@@ -202,13 +227,14 @@ public class DefaultGraphStructure implements GraphStructure {
 	public long getNumberOfEdges() {
 		return numberOfEdges;
 	}
-	
+
 	/**
 	 * returns the node which has the given id.
 	 * @param id the node's id.
 	 * @return the node
 	 */
 	public Node getNode(final long id) {
+		if (!nodeIdMapping.containsKey(id)) return null;
 		return nodes.get(nodeIdMapping.get(id));
 	}
 
@@ -218,12 +244,24 @@ public class DefaultGraphStructure implements GraphStructure {
 
 		int aliveIndex = index >> 5;
 		int aliveSubIndex = index & 31;
-
 		aliveNodes.set(aliveIndex, aliveNodes.get(aliveIndex) & ~(1 << aliveSubIndex));
 
-		for (Edge e : getOutEdges(n.getId())) removeEdge(e);
-		for (Edge e : getInEdges(n.getId())) removeEdge(e);
+		// Collect connected edges first to avoid concurrent modification of adjacency sets (L4)
+		Set<Long> seen = new HashSet<>();
+		List<Edge> toRemove = new ArrayList<>();
+		for (Iterator<Edge> it = getAllOutEdgesIterator(n.getId()); it.hasNext(); ) {
+			Edge e = it.next();
+			if (seen.add(e.getId())) toRemove.add(e);
+		}
+		for (Iterator<Edge> it = getAllInEdgesIterator(n.getId()); it.hasNext(); ) {
+			Edge e = it.next();
+			if (seen.add(e.getId())) toRemove.add(e);
+		}
+		for (Edge e : toRemove) removeEdge(e);
 
+		// Remove from mapping and recycle slot (L4)
+		nodeIdMapping.remove(n.getId());
+		freeNodeSlots.add(index);
 		numberOfNodes--;
 
 		return n;
@@ -231,6 +269,7 @@ public class DefaultGraphStructure implements GraphStructure {
 
 	@Override
 	public boolean isRemoved(Node n) {
+		if (!nodeIdMapping.containsKey(n.getId())) return true;
 		int index = nodeIdMapping.get(n.getId());
 
 		int aliveIndex = index >> 5;
@@ -240,6 +279,7 @@ public class DefaultGraphStructure implements GraphStructure {
 	}
 
 	public Edge getEdge(final long id) {
+		if (!edgeIdMapping.containsKey(id)) return null;
 		return edges.get(edgeIdMapping.get(id));
 	}
 
@@ -249,9 +289,23 @@ public class DefaultGraphStructure implements GraphStructure {
 
 		int aliveIndex = index >> 5;
 		int aliveSubIndex = index & 31;
-
 		aliveEdges.set(aliveIndex, aliveEdges.get(aliveIndex) & ~(1 << aliveSubIndex));
 
+		// Clean up adjacency for both endpoints so recycled slots don't corrupt them (L4)
+		if (nodeIdMapping.containsKey(e.getFromNodeId()) && nodeIdMapping.containsKey(e.getToNodeId())) {
+			int fromIndex = nodeIdMapping.get(e.getFromNodeId());
+			int toIndex = nodeIdMapping.get(e.getToNodeId());
+			adjacency.get(fromIndex)[OUT_EDGES].removeAll(index);
+			adjacency.get(toIndex)[IN_EDGES].removeAll(index);
+			if (e.isBidirectional()) {
+				adjacency.get(fromIndex)[IN_EDGES].removeAll(index);
+				adjacency.get(toIndex)[OUT_EDGES].removeAll(index);
+			}
+		}
+
+		// Remove from mapping and recycle slot (L4)
+		edgeIdMapping.remove(e.getId());
+		freeEdgeSlots.add(index);
 		numberOfEdges--;
 
 		return e;
@@ -259,6 +313,7 @@ public class DefaultGraphStructure implements GraphStructure {
 
 	@Override
 	public boolean isRemoved(Edge e) {
+		if (!edgeIdMapping.containsKey(e.getId())) return true;
 		int index = edgeIdMapping.get(e.getId());
 
 		int aliveIndex = index >> 5;
@@ -268,6 +323,7 @@ public class DefaultGraphStructure implements GraphStructure {
 	}
 
 	private Iterator<Edge> getAdjacencyIterator(final long id, int outOrIn) {
+		if (!nodeIdMapping.containsKey(id)) return Collections.emptyIterator();
 		return new Iterator<Edge>() {
 			private Iterator<IntCursor> iter = adjacency.get(nodeIdMapping.get(id))[outOrIn].iterator();
 
@@ -282,7 +338,7 @@ public class DefaultGraphStructure implements GraphStructure {
 			}
 		};
 	}
-	
+
 	/**
 	 * @param id the node's id.
 	 * @return the out edges of the node which has the given id.
@@ -290,7 +346,7 @@ public class DefaultGraphStructure implements GraphStructure {
 	public Iterator<Edge> getAllOutEdgesIterator(final long id) {
 		return getAdjacencyIterator(id, OUT_EDGES);
 	}
-	
+
 	/**
 	 * @param id the node's id.
 	 * @return the in edges of the node which has the given id.
@@ -307,7 +363,7 @@ public class DefaultGraphStructure implements GraphStructure {
 			graphComponents = new HashMap<>();
 		graphComponents.put(key, component);
 	}
-	
+
 	@Override
 	public GraphComponent getComponent(Class<? extends GraphComponent> componentClass) {
 		if (graphComponents == null || !graphComponents.containsKey(componentClass))
@@ -325,7 +381,7 @@ public class DefaultGraphStructure implements GraphStructure {
 	@Override
 	@Nonnull
 	public Iterator<GraphComponent> getAllComponentsIterator() {
-		return (graphComponents != null) ? 
+		return (graphComponents != null) ?
 				graphComponents.values().iterator() :
 				new Iterator<GraphComponent>() {
 					@Override

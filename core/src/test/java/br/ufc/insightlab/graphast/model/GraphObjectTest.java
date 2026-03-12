@@ -42,7 +42,7 @@ public class GraphObjectTest {
 	
 	@Test
 	public void testInteger() {
-		Integer data = new Integer(0);
+		Integer data = Integer.valueOf(0);
 		Node n = new Node(0);
 		
 		n.putData("key", data);
@@ -52,7 +52,7 @@ public class GraphObjectTest {
 	
 	@Test
 	public void testFloat() {
-		Float data = new Float(0.0);
+		Float data = Float.valueOf(0.0f);
 		Node n = new Node(0);
 		
 		n.putData("key", data);

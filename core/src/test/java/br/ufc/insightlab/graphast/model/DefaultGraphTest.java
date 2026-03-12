@@ -25,7 +25,9 @@
 package br.ufc.insightlab.graphast.model;
 
 import com.google.common.collect.Iterators;
+import br.ufc.insightlab.graphast.exceptions.EdgeNotFoundException;
 import br.ufc.insightlab.graphast.exceptions.NodeNotFoundException;
+import br.ufc.insightlab.graphast.structure.DefaultGraphStructure;
 import org.junit.Before;
 import org.junit.Test;
 
@@ -208,7 +210,7 @@ public class DefaultGraphTest {
 			g.addEdge(e6);
 		} catch (NodeNotFoundException e) {
 			Iterator<Long> neighbors = g.getNeighborhoodIterator(n0.getId());
-			assertEquals("First neighbor must be 1", new Long(1), neighbors.next());
+			assertEquals("First neighbor must be 1", Long.valueOf(1L), neighbors.next());
 			assertFalse("Iterator must end", neighbors.hasNext());
 
 			Iterator<Edge> inEdges = g.getInEdgesIterator(n0.getId());
@@ -219,6 +221,68 @@ public class DefaultGraphTest {
 			assertEquals("The out edge of n0 should be to node 1", 1L, outEdges.next().getToNodeId());
 			assertFalse("Should be no other out edge on n0", outEdges.hasNext());
 		}
+	}
+
+	// Bug 1: getNode with unknown ID should return null, not node[0]
+	@Test
+	public void testGetNodeUnknownIdReturnsNull() {
+		g.addNode(n0);
+		assertNull("getNode with unknown ID must return null", g.getNode(999L));
+	}
+
+	// Bug 2: getEdge with unknown ID should return null, not edge[0]
+	@Test
+	public void testGetEdgeUnknownIdReturnsNull() {
+		g.addNodes(n0, n1);
+		g.addEdge(e2);
+		assertNull("getEdge with unknown ID must return null", g.getEdge(999L));
+	}
+
+	// Bug 3: removeNode(long) with unknown ID must throw NodeNotFoundException
+	@Test(expected = NodeNotFoundException.class)
+	public void testRemoveNodeUnknownIdThrowsException() {
+		g.addNode(n0);
+		g.removeNode(999L);
+	}
+
+	// Bug 3: removeEdge(long) with unknown ID must throw EdgeNotFoundException
+	@Test(expected = EdgeNotFoundException.class)
+	public void testRemoveEdgeUnknownIdThrowsException() {
+		g.addNodes(n0, n1);
+		g.addEdge(e2);
+		g.removeEdge(999L);
+	}
+
+	// Bug 4: isRemoved on a node/edge not in this graph must return true
+	@Test
+	public void testIsRemovedUnknownNodeReturnsTrue() {
+		DefaultGraphStructure structure = new DefaultGraphStructure();
+		structure.addNode(n0);
+		assertTrue("isRemoved on a node never added must return true", structure.isRemoved(n1));
+	}
+
+	@Test
+	public void testIsRemovedUnknownEdgeReturnsTrue() {
+		DefaultGraphStructure structure = new DefaultGraphStructure();
+		structure.addNode(n0);
+		structure.addNode(n1);
+		structure.addEdge(e2);
+		assertTrue("isRemoved on an edge never added must return true", structure.isRemoved(e0));
+	}
+
+	// Bug 5: adjacency iterator for unknown node ID must return empty iterator
+	@Test
+	public void testGetOutEdgesUnknownNodeReturnsEmpty() {
+		g.addNode(n0);
+		assertFalse("Out edges iterator for unknown node must be empty",
+				g.getOutEdgesIterator(999L).hasNext());
+	}
+
+	@Test
+	public void testGetInEdgesUnknownNodeReturnsEmpty() {
+		g.addNode(n0);
+		assertFalse("In edges iterator for unknown node must be empty",
+				g.getInEdgesIterator(999L).hasNext());
 	}
 
 	@Test

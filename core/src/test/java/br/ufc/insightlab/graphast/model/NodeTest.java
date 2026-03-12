@@ -45,7 +45,7 @@ public class NodeTest {
 	
 	@Test
 	public void testHashCode() {
-		assertEquals(new Long(0).hashCode(), n.hashCode());
+		assertEquals(Long.hashCode(0), n.hashCode());
 	}
 	
 	@Test

@@ -24,6 +24,8 @@
 
 package br.ufc.insightlab.graphast.structure;
 
+import br.ufc.insightlab.graphast.exceptions.EdgeNotFoundException;
+import br.ufc.insightlab.graphast.exceptions.NodeNotFoundException;
 import br.ufc.insightlab.graphast.model.Edge;
 import br.ufc.insightlab.graphast.model.Node;
 import br.ufc.insightlab.graphast.model.components.GraphComponent;
@@ -54,7 +56,9 @@ public interface GraphStructure {
 	Node removeNode(Node n);
 
 	default Node removeNode(final long id) {
-		return removeNode( getNode(id) );
+		Node n = getNode(id);
+		if (n == null) throw new NodeNotFoundException(id);
+		return removeNode(n);
 	}
 
 	boolean isRemoved(Node n);
@@ -79,7 +83,9 @@ public interface GraphStructure {
 	Edge removeEdge(Edge e);
 
 	default Edge removeEdge(final long id) {
-		return removeEdge( getEdge(id) );
+		Edge e = getEdge(id);
+		if (e == null) throw new EdgeNotFoundException(id);
+		return removeEdge(e);
 	}
 
 	default Edge removeEdge(final long fromId, final long toId) {
@@ -102,11 +108,11 @@ public interface GraphStructure {
 	Iterator<Node> allNodesIterator();
 	
 	/**
-	 * @return an iterator to graph's nodes.
+	 * @return an iterator to graph's nodes (soft-deleted entries already excluded by allNodesIterator).
 	 */
 	@Nonnull
 	default Iterator<Node> existingNodesIterator() {
-		return Iterators.filter(allNodesIterator(), n -> !isRemoved(n));
+		return allNodesIterator();
 	}
 
 	default Iterable<Node> getNodes() {
@@ -116,11 +122,11 @@ public interface GraphStructure {
 	Iterator<Edge> allEdgesIterator();
 
 	/**
-	 * @return an iterator to graph's edges.
+	 * @return an iterator to graph's edges (soft-deleted entries already excluded by allEdgesIterator).
 	 */
 	@Nonnull
 	default Iterator<Edge> existingEdgesIterator() {
-		return Iterators.filter(allEdgesIterator(), e -> !isRemoved(e));
+		return allEdgesIterator();
 	}
 
 	default Iterable<Edge> getEdges() {
