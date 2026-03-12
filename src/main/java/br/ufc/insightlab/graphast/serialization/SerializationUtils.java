@@ -44,6 +44,22 @@ public class SerializationUtils {
 		return path;
 	}
 
+    public static boolean deleteMMapGraph(String path) {
+        String directory = ensureDirectory(path);
+
+        File f = new File(directory);
+        boolean ok = true;
+
+        if (f.exists()) {
+            ok = new File(directory + "nodes.mmap").delete();
+            ok = new File(directory + "edges.mmap").delete() && ok;
+            ok = new File(directory + "treeMap.mmap").delete() && ok;
+            ok = f.delete() && ok;
+        }
+
+        return ok;
+    }
+
 	/**
 	 * Deletes the {@code <path>.graphast} file produced by {@link JavaGraphSerializer}.
 	 *
